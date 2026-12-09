@@ -160,5 +160,78 @@ const botUser = { id: BOT, username: 'titus', bot: true };
     A.eq(inbox.map(m => m.text), ['first'], 'removed from the guest list -> the next DM is refused');
   }
 
+  // ---- F. threads: an @mention opens a thread, and the talk continues there without a ping ----
+  {
+    const g = (id, channel, uid, name, content, mentions) => ({ id, channel_id: channel, guild_id: 'g', content, mentions: mentions || [], author: user(uid, name) });
+    const ping = '<@' + BOT + '> ';
+    async function runT(messages, o) {
+      const calls = [], inbox = [], sent = [];
+      const fetch = async (url, init) => {
+        const path = String(url).replace('https://discord.com/api/v10', '');
+        calls.push((init && init.method) + ' ' + path);
+        if (/\/threads$/.test(path)) return o.threadStatus ? resp(o.threadStatus, {}) : resp(200, { id: path.split('/')[4] });
+        if (init && init.method === 'GET') { const c = (o.channels || {})[path.split('/')[2]]; return c ? resp(200, c) : resp(404, {}); }
+        sent.push(path.split('/')[2]);
+        return resp(200, { id: 's' });
+      };
+      let push = null;
+      const transport = makeDiscordTransport({ fetch, token: TOKEN, parkMs: 1, sleep: () => new Promise(r => setTimeout(r, 1)),
+        connectGateway: ({ onMessage }) => { push = onMessage; return { close() {} }; } });
+      const a = makeDiscordAdapter({ transport, token: TOKEN, ownerUserId: '1', onInbound: m => inbox.push(m), clock: { now: () => 1 },
+        dropPendingOnConnect: false, allowedChats: o.allowedChats || allowedChats, replyInThread: o.on !== false });
+      await a.connect();
+      for (let i = 0; i < 10 && !push; i++) await tick();
+      for (const m of messages) { push(m); for (let i = 0; i < 20; i++) await tick(); }
+      await a.disconnect();
+      return { inbox, calls, threads: calls.filter(c => /\/threads$/.test(c)) };
+    }
+
+    const talk = [
+      g('100', 'c-open', '7', 'ana', ping + 'plan the launch', [botUser]),
+      g('101', '100', '7', 'ana', 'and what about pricing?'),          // in the thread, no ping
+      g('102', '100', '999', 'bob', 'I can help too')                  // anyone in the thread
+    ];
+    const on = await runT(talk, {});
+    A.eq(on.threads, ['POST /channels/c-open/messages/100/threads'], 'the @mention opens one thread on that message');
+    A.eq(on.inbox.map(m => [m.chatId, m.text]), [['100', 'plan the launch'], ['100', 'and what about pricing?'], ['100', 'I can help too']],
+      'the message moves into the thread, and un-pinged thread messages are heard');
+
+    // CONTROL: the same three messages with threads off -> no thread, and the un-pinged ones are not heard.
+    const off = await runT(talk, { on: false });
+    A.eq(off.threads, [], 'CONTROL: threads off -> no thread is created');
+    A.eq(off.inbox.map(m => [m.chatId, m.text]), [['c-open', 'plan the launch']], 'CONTROL: threads off -> answered in the channel, nothing else heard');
+
+    const quiet = await runT([g('110', 'c-open', '7', 'ana', 'lunch?'), g('111', 'c-shut', '7', 'ana', ping + 'hello', [botUser]),
+      g('112', 'c-open', '1', 'owner', ping + '/deny', [botUser])], {});
+    A.eq(quiet.threads, [], 'no thread for an un-addressed message, an unadmitted channel, or a command');
+    A.eq(quiet.inbox.filter(m => m.chatId !== 'c-open').length, 0, 'and nothing from the unadmitted channel is delivered');
+
+    const denied = await runT([g('120', 'c-open', '7', 'ana', ping + 'hi', [botUser])], { threadStatus: 403 });
+    A.eq(denied.inbox.map(m => m.chatId), ['c-open'], 'no permission to open a thread -> still answered, in the channel');
+
+    // after a restart the thread is not remembered: it is looked up once, and only OUR thread under an admitted channel counts
+    const chans = { 't-ours': { type: 11, parent_id: 'c-open', owner_id: BOT }, 't-theirs': { type: 11, parent_id: 'c-open', owner_id: '999' },
+      't-shut': { type: 11, parent_id: 'c-shut', owner_id: BOT } };
+    const back = await runT([g('130', 't-ours', '7', 'ana', 'first'), g('131', 't-ours', '7', 'ana', 'still there?'), g('132', 't-theirs', '7', 'ana', 'not for you'),
+      g('133', 't-theirs', '7', 'ana', 'again'), g('134', 't-shut', '7', 'ana', 'closed parent')], { channels: chans });
+    A.eq(back.inbox.map(m => m.text), ['first', 'still there?'], 'our thread is looked up and heard from its first message; someone else\'s thread and a closed parent are not');
+    A.eq(back.calls.filter(c => c === 'GET /channels/t-theirs').length, 1, 'a channel that is not our thread is looked up once, not per message');
+
+    // the parent's admission governs the thread: withdraw it and the thread goes quiet
+    const open = new Set(['c-open']);
+    let push2 = null; const inbox2 = [];
+    const t2 = makeDiscordTransport({ fetch: async (url) => /\/threads$/.test(String(url)) ? resp(200, { id: '140' }) : resp(200, { id: 's' }), token: TOKEN, parkMs: 1,
+      sleep: () => new Promise(r => setTimeout(r, 1)), connectGateway: ({ onMessage }) => { push2 = onMessage; return { close() {} }; } });
+    const a2 = makeDiscordAdapter({ transport: t2, token: TOKEN, ownerUserId: '1', onInbound: m => inbox2.push(m), clock: { now: () => 1 },
+      dropPendingOnConnect: false, allowedChats: id => open.has(String(id)), replyInThread: true });
+    await a2.connect();
+    for (let i = 0; i < 10 && !push2; i++) await tick();
+    push2(g('140', 'c-open', '7', 'ana', ping + 'start', [botUser])); for (let i = 0; i < 20; i++) await tick();
+    open.delete('c-open');
+    push2(g('141', '140', '7', 'ana', 'after the deny')); for (let i = 0; i < 20; i++) await tick();
+    await a2.disconnect();
+    A.eq(inbox2.map(m => m.text), ['start'], 'a thread closes with its parent channel');
+  }
+
   A.report('channels.discord-guild.test');
 })().catch(e => { console.error(e); process.exit(1); });
