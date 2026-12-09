@@ -92,16 +92,48 @@
       try { if (typeof transport.botUserId === 'function') live = String(transport.botUserId() || ''); } catch (_) {}
       return live || tokenBotId;
     };
-    return makeChannelAdapter({
+    /* GUEST DMs. A DM is the owner's alone: every owner power (commands, approvals, Full Power) hangs off "this
+       is a DM", so a second person cannot simply be let in. A listed GUEST is instead heard as a member of a
+       one-person channel that is already open and needs no @mention: their DM reaches the agent with exactly
+       the rights a server-channel member has, and none of the owner's. `dmGuests` is a list of Discord user
+       ids or a function returning one, read per message. The owner is never a guest, even if listed. */
+    const guestIds = () => {
+      let raw;
+      try { raw = (typeof o.dmGuests === 'function') ? o.dmGuests() : o.dmGuests; } catch (_) { raw = null; }
+      const out = new Set();
+      for (const id of (Array.isArray(raw) ? raw : [])) { const s = String(id == null ? '' : id).trim(); if (s) out.add(s); }
+      return out;
+    };
+    const guestChats = new Set();   // DM channel ids seen from a guest, so the two gates below know them
+    let adapter = null;
+    const ownerNow = () => { try { return String((adapter && adapter._internals && adapter._internals.owner) || o.ownerUserId || ''); } catch (_) { return ''; } };
+    const normalizeWithGuests = (raw) => {
+      const n = normalize(raw, botId());
+      const m = n && n.message;
+      if (m && m.chatType === 'dm') {
+        const isGuest = m.userId !== ownerNow() && guestIds().has(m.userId);
+        if (isGuest) { guestChats.add(m.chatId); m.chatType = 'group'; }
+        else guestChats.delete(m.chatId);   // removed from the list: the DM is a stranger's again
+      }
+      return n;
+    };
+    const baseAllowed = (chatId) => {
+      const a = o.allowedChats;
+      if (typeof a === 'function') { try { return a(chatId) === true; } catch (_) { return false; } }
+      if (Array.isArray(a)) return a.map(String).indexOf(String(chatId)) !== -1;
+      return !!(a && typeof a.has === 'function' && a.has(String(chatId)));
+    };
+    const baseRequireMention = (chatId) => (typeof o.requireMention === 'function') ? o.requireMention(chatId) : o.requireMention;
+    adapter = makeChannelAdapter({
       transport,
-      normalize: (raw) => normalize(raw, botId()),
+      normalize: normalizeWithGuests,
       name: 'discord',
       maxMessageLength: MAX_MESSAGE_LENGTH,
-      allowedChats: o.allowedChats,
+      allowedChats: (chatId) => guestChats.has(String(chatId)) || baseAllowed(chatId),
       // SERVER CHANNELS: the same group discipline Telegram has. `mentions` carries user ids here, so the name
       // the gate compares against is our id. The three settings below are the chat's own, read per message.
       botUsername: botId,
-      requireMention: o.requireMention,
+      requireMention: (chatId) => guestChats.has(String(chatId)) ? false : baseRequireMention(chatId),   // a DM needs no @mention
       mentionPatterns: o.mentionPatterns,
       observeUnmentioned: o.observeUnmentioned,
       ownerUserId: o.ownerUserId,
@@ -118,6 +150,7 @@
       dropPendingOnConnect: o.dropPendingOnConnect,   // gateway pushes only post-connect, but forward it for parity/tests
       startOffset: o.startOffset
     });
+    return adapter;
   }
 
   return { makeDiscordAdapter, normalize, botIdFromToken, MAX_MESSAGE_LENGTH };

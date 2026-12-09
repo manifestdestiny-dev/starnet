@@ -128,6 +128,7 @@ const ADAPTER_POLICY = Object.freeze({
   clock: { wired: ["telegram","telegram-bot","discord","slack","matrix","signal"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   conflictRetryMs: { wired: [], off: "The platform adapter owns this transport behavior." },
   connectGateway: { wired: ["discord"], off: "The host keeps the adapter default or this platform does not support this dependency." },
+  dmGuests: { wired: ["discord"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   downAfterFailures: { wired: [], off: "The platform adapter owns this transport behavior." },
   dropPendingOnConnect: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
   endpoint: { wired: ["signal"], off: "The host keeps the adapter default or this platform does not support this dependency." },

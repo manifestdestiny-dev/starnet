@@ -117,5 +117,48 @@ const botUser = { id: BOT, username: 'titus', bot: true };
     A.eq(transport.botUserId(), BOT, 'the READY id is readable through the transport');
   }
 
+  // ---- E. guest DMs: a listed user's DM is answered with a channel member's rights; nobody else's is ----
+  {
+    const dmOf = (id, channel, uid, name, text) => ({ id, channel_id: channel, content: text, author: user(uid, name) });
+    const three = [dmOf('20', 'dm-owner', '1', 'owner', 'status'), dmOf('21', 'dm-ana', '7', 'ana', 'hello titus'), dmOf('22', 'dm-bob', '999', 'bob', 'let me in')];
+
+    // CONTROL: with no guest list, only the owner's DM runs (the old behaviour, unchanged).
+    A.eq((await run(three, { allowedChats })).map(m => m.chatId), ['dm-owner'], 'CONTROL: no guest list -> DMs stay owner-only');
+
+    const got = await run(three, { allowedChats, dmGuests: () => ['7'] });
+    A.eq(got.map(m => m.chatId), ['dm-owner', 'dm-ana'], 'a listed guest DM is delivered; an unlisted stranger DM is not');
+    A.eq(got[0].chatType, 'dm', 'the owner DM is still a DM, with the owner powers that hang off it');
+    A.eq([got[1].chatType, got[1].userId, got[1].text], ['group', '7', 'hello titus'],
+      'the guest DM arrives as a channel member message (no owner powers), with no @mention needed');
+
+    const ownerListed = await run([dmOf('23', 'dm-owner', '1', 'owner', 'status')], { allowedChats, dmGuests: ['1'] });
+    A.eq(ownerListed.map(m => m.chatType), ['dm'], 'listing the owner as a guest never demotes the owner');
+
+    // a guest cannot claim the bot: an unpaired bot plus a guest's pair attempt leaves it unowned
+    const claims = [];
+    const noOwner = await run([dmOf('24', 'dm-ana', '7', 'ana', 'pair ABCDE-FGHIJ')],
+      { allowedChats, dmGuests: ['7'], ownerUserId: '', ownerAdmission: () => true, onOwnerClaim: u => claims.push(u) });
+    A.eq(claims, [], 'a guest DM never claims ownership');
+    A.eq(noOwner.every(m => m.chatType === 'group'), true, 'and is never presented as an owner DM');
+
+    // the list is read per message: taking someone off it closes their DM again
+    let list = ['7'];
+    const inbox = [];
+    let push = null;
+    const transport = makeDiscordTransport({ fetch: async () => resp(200, { id: 's' }), token: TOKEN, parkMs: 1,
+      sleep: () => new Promise(r => setTimeout(r, 1)), connectGateway: ({ onMessage }) => { push = onMessage; return { close() {} }; } });
+    const a = makeDiscordAdapter({ transport, token: TOKEN, ownerUserId: '1', onInbound: m => inbox.push(m), clock: { now: () => 1 },
+      dropPendingOnConnect: false, allowedChats, dmGuests: () => list });
+    await a.connect();
+    for (let i = 0; i < 10 && !push; i++) await tick();
+    push(dmOf('25', 'dm-ana', '7', 'ana', 'first'));
+    for (let i = 0; i < 20; i++) await tick();
+    list = [];
+    push(dmOf('26', 'dm-ana', '7', 'ana', 'second'));
+    for (let i = 0; i < 20; i++) await tick();
+    await a.disconnect();
+    A.eq(inbox.map(m => m.text), ['first'], 'removed from the guest list -> the next DM is refused');
+  }
+
   A.report('channels.discord-guild.test');
 })().catch(e => { console.error(e); process.exit(1); });

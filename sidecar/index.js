@@ -13951,6 +13951,9 @@ function startDiscord(token, model, agentCfg) {
         catch (_) { return true; }
       },
       mentionPatterns: () => [(channelSecrets.discord && channelSecrets.discord.name) || ''],
+      // GUEST DMs: Discord user ids (comma or space separated) whose DMs the agent answers with a channel
+      // member's rights, never the owner's (discord.js). Unset: DMs stay the owner's alone.
+      dmGuests: () => String(ENV('DISCORD_DM_USERS') || '').split(/[\s,]+/).filter(Boolean),
       observeUnmentioned: (chatId) => {
         try { const r = channelStore.getChatRecord(String(chatId)); return !!(r && r.observeUnmentioned); }
         catch (_) { return false; }
