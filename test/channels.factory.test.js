@@ -81,7 +81,7 @@ function pair(run) { return run ? [run.provider, run.model, run.system] : null; 
       }));
       opened.push(hub);
       await hub.onInbound({channel:kind,chatId:'-100',chatType:'group',userId:'owner',text:'/mention@fixture off',messageId:'m1',ts:1});
-      const available=kind === 'telegram' || kind === 'telegram-bot';
+      const available=kind === 'telegram' || kind === 'telegram-bot' || kind === 'discord';   // discord: server channels
       A.eq(store.getChatRecord('-100')?.requireMention,available ? false : undefined,kind+': only a capable transport changes the durable mention gate');
       A.ok(sends.some(text=>available ? text.includes('answer every message') : text.includes('not available')),kind+': mention response matches transport capability');
       A.eq(runs.length,0,kind+': mention refusal/setting never buys a model run');

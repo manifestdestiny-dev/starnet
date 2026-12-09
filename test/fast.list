@@ -1251,6 +1251,7 @@ test/channels.telegram.groups.test.js
 test/channels.telegram.threads.test.js
 test/channels.telegram.updates.test.js
 test/channels.telegram.stream.test.js
+test/channels.discord-guild.test.js
 test/channels.discord.test.js
 test/channels.discord-gateway.test.js
 test/channels.slack.test.js

@@ -23,23 +23,61 @@
 
   const MAX_MESSAGE_LENGTH = 2000;          // Discord's per-message content cap
 
-  function normalize(m) {
+  /* Our own user id, read from the bot token: its first dot-separated part is the id in base64. The gateway
+     learns the same id on READY, but that arrives after the adapter is built and lives inside the transport;
+     the token is in hand from the start, so the mention gate is armed before the first message. '' when the
+     token does not have that shape (a test double), which leaves the gate to the gateway's answer. */
+  function botIdFromToken(token) {
+    try {
+      const head = String(token || '').split('.')[0];
+      if (!head) return '';
+      const id = Buffer.from(head, 'base64').toString('utf8');
+      return /^\d{5,25}$/.test(id) ? id : '';
+    } catch (_) { return ''; }
+  }
+
+  /* normalize(rawMessage, botId?) — botId is OUR user id when known. With it, a server-channel message can be
+     told to address us: an @mention arrives as "<@id>" in the text and as a user in `mentions`, and a reply to
+     one of our messages carries it in `referenced_message`. Both are reported in `mentions` (ids, as strings);
+     the generic adapter decides what to do with that. A leading "<@id>" is removed from the text so
+     "@bot /allow" reads as the command "/allow", the way Telegram's "/allow@bot" does. */
+  function normalize(m, botId) {
     if (!m || m.id == null) return null;                       // not a message -> skip without advancing
     const offset = String(m.id);
     const author = m.author || {};
     if (author.bot) return { offset, message: null };          // never act on a bot/self message
     if (typeof m.content !== 'string' || !m.content) return { offset, message: null };   // non-text -> deliver nothing
-    return {
-      offset,
-      message: {
-        chatId: String(m.channel_id),
-        chatType: m.guild_id ? 'group' : 'dm',                 // a DM has no guild
-        userId: String(author.id),
-        userName: author.global_name || author.username || String(author.id),
-        text: m.content,
-        messageId: String(m.id)        // the adapter stamps ts from its injected clock
-      }
+    const me = String(botId || '');
+    let text = m.content;
+    if (me) text = text.replace(new RegExp('^\\s*<@!?' + me + '>\\s*'), '');
+    if (!text) return { offset, message: null };               // a bare @mention says nothing to run
+    const message = {
+      chatId: String(m.channel_id),
+      chatType: m.guild_id ? 'group' : 'dm',                 // a DM has no guild
+      userId: String(author.id),
+      userName: author.global_name || author.username || String(author.id),
+      text: text,
+      messageId: String(m.id)        // the adapter stamps ts from its injected clock
     };
+    const mentions = [];
+    for (const u of (Array.isArray(m.mentions) ? m.mentions : [])) {
+      if (u && u.id != null && mentions.indexOf(String(u.id)) === -1) mentions.push(String(u.id));
+    }
+    const ref = (m.referenced_message && typeof m.referenced_message === 'object') ? m.referenced_message : null;
+    if (ref) {
+      const ra = ref.author || {};
+      // a reply to one of OUR messages addresses us, whether or not Discord also pinged us for it
+      if (me && String(ra.id) === me && mentions.indexOf(me) === -1) mentions.push(me);
+      if (typeof ref.content === 'string' && ref.content) {
+        const replyTo = { text: ref.content };
+        const who = ra.global_name || ra.username;
+        if (who) replyTo.userName = String(who);
+        if (ra.bot) replyTo.fromBot = true;
+        message.replyTo = replyTo;
+      }
+    }
+    if (mentions.length) message.mentions = mentions;          // additive — a plain DM keeps the exact old shape
+    return { offset, message };
   }
 
   function makeDiscordAdapter(opts) {
@@ -47,12 +85,25 @@
     const transport = o.transport || makeDiscordTransport({
       fetch: o.fetch, token: o.token, connectGateway: o.connectGateway, apiBase: o.apiBase, sleep: o.sleep
     });
+    // our id: the gateway's own answer once READY lands (transport.botUserId), else the one in the token
+    const tokenBotId = botIdFromToken(o.token);
+    const botId = () => {
+      let live = '';
+      try { if (typeof transport.botUserId === 'function') live = String(transport.botUserId() || ''); } catch (_) {}
+      return live || tokenBotId;
+    };
     return makeChannelAdapter({
       transport,
-      normalize,
+      normalize: (raw) => normalize(raw, botId()),
       name: 'discord',
       maxMessageLength: MAX_MESSAGE_LENGTH,
       allowedChats: o.allowedChats,
+      // SERVER CHANNELS: the same group discipline Telegram has. `mentions` carries user ids here, so the name
+      // the gate compares against is our id. The three settings below are the chat's own, read per message.
+      botUsername: botId,
+      requireMention: o.requireMention,
+      mentionPatterns: o.mentionPatterns,
+      observeUnmentioned: o.observeUnmentioned,
       ownerUserId: o.ownerUserId,
       onOwnerClaim: o.onOwnerClaim,
       ownerAdmission: o.ownerAdmission,   // one-time pairing code (index.js channelOwnerAdmission)
@@ -69,5 +120,5 @@
     });
   }
 
-  return { makeDiscordAdapter, normalize, MAX_MESSAGE_LENGTH };
+  return { makeDiscordAdapter, normalize, botIdFromToken, MAX_MESSAGE_LENGTH };
 });

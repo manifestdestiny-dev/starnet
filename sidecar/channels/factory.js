@@ -107,9 +107,9 @@ function makeHubDeps(kind, common, overrides) {
     throw new Error(kind + ' requires live entry and downstream configuration');
   if (!out.history || out.history.legacy === true || ['context', 'streamFor', 'replay', 'count', 'observe', 'rotate', 'deliver'].some(name => typeof out.history[name] !== 'function'))
     throw new Error(kind + ' requires its canonical channel history owner');
-  // Only Telegram supplies botUsername and reads this chat's mention settings at ingress.
+  // Telegram and Discord know their own identity and read this chat's mention settings at ingress.
   // A setting saved for another transport would claim a change its adapter never applies.
-  out.mentionControl = kind === 'telegram' || kind === 'telegram-bot';
+  out.mentionControl = kind === 'telegram' || kind === 'telegram-bot' || kind === 'discord';
   return out;
 }
 
@@ -135,11 +135,11 @@ const ADAPTER_POLICY = Object.freeze({
   homeserver: { wired: ["matrix"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   ignoreBots: { wired: [], off: "The platform adapter owns this transport behavior." },
   maxMessageLength: { wired: [], off: "The platform adapter owns this transport behavior." },
-  mentionPatterns: { wired: ["telegram","telegram-bot"], off: "The host keeps the adapter default or this platform does not support this dependency." },
+  mentionPatterns: { wired: ["telegram","telegram-bot","discord"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   name: { wired: [], off: "The platform adapter owns this transport behavior." },
   newId: { wired: ["matrix"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   normalize: { wired: [], off: "The platform adapter owns this transport behavior." },
-  observeUnmentioned: { wired: ["telegram","telegram-bot"], off: "The host keeps the adapter default or this platform does not support this dependency." },
+  observeUnmentioned: { wired: ["telegram","telegram-bot","discord"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   onCallback: { wired: ["telegram","telegram-bot","discord","slack","matrix","signal"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   onDelivery: { wired: ["telegram","telegram-bot","discord","slack","matrix","signal"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   onInbound: { wired: ["telegram","telegram-bot","discord","slack","matrix","signal"], off: "The host keeps the adapter default or this platform does not support this dependency." },
@@ -151,7 +151,7 @@ const ADAPTER_POLICY = Object.freeze({
   parkMs: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
   pollTimeoutSec: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
   requestTimeoutMs: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
-  requireMention: { wired: ["telegram","telegram-bot"], off: "The host keeps the adapter default or this platform does not support this dependency." },
+  requireMention: { wired: ["telegram","telegram-bot","discord"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   sendNotice: { wired: ["telegram","telegram-bot","discord","slack","matrix","signal"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   sleep: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
   startOffset: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
