@@ -233,5 +233,18 @@ const botUser = { id: BOT, username: 'titus', bot: true };
     A.eq(inbox2.map(m => m.text), ['start'], 'a thread closes with its parent channel');
   }
 
+  // ---- G. co-owners: listed users may use the owner-only commands; nobody else, and nobody before pairing ----
+  {
+    const { makeOwnerCheck } = require('../sidecar/channels/discord.js');
+    let list = ['7', ' 8 '];
+    const isOwner = makeOwnerCheck(() => '1', () => list);
+    A.eq([isOwner({ userId: '1' }), isOwner({ userId: '7' }), isOwner({ userId: '8' })], [true, true, true], 'the paired owner and each listed co-owner are owners');
+    A.eq([isOwner({ userId: '999' }), isOwner({ userId: '' }), isOwner({}), isOwner(null)], [false, false, false, false], 'CONTROL: an unlisted user and a message with no sender are not');
+    list = [];
+    A.eq([isOwner({ userId: '7' }), isOwner({ userId: '1' })], [false, true], 'the list is read per message: removed -> no longer an owner');
+    A.eq(makeOwnerCheck('', ['7'])({ userId: '7' }), false, 'until an owner is paired, a co-owner list grants nothing');
+    A.eq(makeOwnerCheck('1', () => { throw new Error('x'); })({ userId: '7' }), false, 'a list that cannot be read grants nothing');
+  }
+
   A.report('channels.discord-guild.test');
 })().catch(e => { console.error(e); process.exit(1); });

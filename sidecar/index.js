@@ -13887,6 +13887,7 @@ const DISCORD_PERSONA = 'You are the Commander\'s AI agent aboard the StarNet st
   + 'Address the user as "Commander", keep a spark of personality, and keep replies concise and chat-friendly. '
   + 'When the Commander gives you a task you have REAL tools (web search/read, files, memory) — use them and '
   + 'report what you actually found; never claim you cannot act.';
+const discordCoOwners = () => String(ENV('DISCORD_CO_OWNERS') || '').split(/[\s,]+/).filter(Boolean);
 function startDiscord(token, model, agentCfg) {
   stopDiscord();
   const cfg = agentCfg || {};
@@ -13905,6 +13906,9 @@ function startDiscord(token, model, agentCfg) {
     hub: makeHubDeps('discord', {
       secrets: () => channelHubSecrets('discord'),
       resolveEntryRunConfig: (agentId) => stationHubRunConfig(agentId, channelCredential('discord')),
+      // the paired owner, plus the CO-OWNERS the host lists (STARNET_DISCORD_CO_OWNERS): they may use the owner-only commands
+      isOwner: require('./channels/discord.js').makeOwnerCheck(
+        () => (discord && discord.adapter && discord.adapter._internals && discord.adapter._internals.owner) || '', discordCoOwners),
       persona: DISCORD_PERSONA
     }),
     adapter: makeAdapterOpts("discord", {
@@ -13953,7 +13957,7 @@ function startDiscord(token, model, agentCfg) {
       mentionPatterns: () => [(channelSecrets.discord && channelSecrets.discord.name) || ''],
       // GUEST DMs: Discord user ids (comma or space separated) whose DMs the agent answers with a channel
       // member's rights, never the owner's (discord.js). Unset: DMs stay the owner's alone.
-      dmGuests: () => String(ENV('DISCORD_DM_USERS') || '').split(/[\s,]+/).filter(Boolean),
+      dmGuests: () => String(ENV('DISCORD_DM_USERS') || '').split(/[\s,]+/).filter(Boolean).concat(discordCoOwners()),   // a co-owner may DM too
       // THREADS: an @mention in an admitted channel opens a thread and the talk continues there un-pinged (discord.js)
       replyInThread: () => String(ENV('DISCORD_THREADS') || '') === '1',
       observeUnmentioned: (chatId) => {

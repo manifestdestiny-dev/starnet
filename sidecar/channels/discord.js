@@ -80,6 +80,22 @@
     return { offset, message };
   }
 
+  /* makeOwnerCheck(ownerId, coOwners) -> isOwner(msg). A station shared by a few people has ONE paired owner (the
+     pairing code names it) and may list CO-OWNERS: Discord user ids the host trusts with the owner-only commands
+     (/routine, /model, /allow ...), in any chat. Both arguments are values or functions read per message. Ids
+     come from Discord's own author field, never from message text. Until an owner is paired nobody is one. */
+  function makeOwnerCheck(ownerId, coOwners) {
+    const read = (v) => { try { return (typeof v === 'function') ? v() : v; } catch (_) { return null; } };
+    return function isOwner(msg) {
+      const uid = String(msg && msg.userId != null ? msg.userId : '').trim();
+      const own = String(read(ownerId) || '').trim();
+      if (!uid || !own) return false;
+      if (uid === own) return true;
+      const list = read(coOwners);
+      return Array.isArray(list) && list.some(id => String(id == null ? '' : id).trim() === uid);
+    };
+  }
+
   function makeDiscordAdapter(opts) {
     const o = opts || {};
     const transport = o.transport || makeDiscordTransport({
@@ -206,5 +222,5 @@
     return adapter;
   }
 
-  return { makeDiscordAdapter, normalize, botIdFromToken, MAX_MESSAGE_LENGTH };
+  return { makeDiscordAdapter, makeOwnerCheck, normalize, botIdFromToken, MAX_MESSAGE_LENGTH };
 });
