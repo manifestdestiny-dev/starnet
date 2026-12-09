@@ -308,6 +308,17 @@
     const rawSend = o.send;
     const send = typeof rawSend === 'function' ? (chatId, text, sendOpts) => rawSend(chatId, scrubHostPaths(text), sendOpts) : rawSend;
     const secrets = typeof o.secrets === 'function' ? o.secrets : () => ({});
+    /* RESUME AFTER A RESTART (opt-in by the host: restartResume() -> { on, shuttingDown }). Off, nothing here changes.
+       On: (1) a run the station's own shutdown stopped says nothing and leaves its receipt pending, so the next boot's
+       inbox recovery finds the message again; (2) a message whose earlier attempt had begun tool steps when a restart
+       cut it is picked back up ONCE by itself, with the earlier steps in its history and a host note saying they
+       already happened, where it used to wait for someone to reply "continue". A second cut keeps the old rule. */
+    const restartResume = () => {
+      let r = null;
+      try { r = typeof o.restartResume === 'function' ? o.restartResume() : null; } catch (_) { r = null; }
+      return { on: !!(r && r.on === true), shuttingDown: !!(r && r.shuttingDown === true) };
+    };
+    const restartCut = () => Object.assign(new Error('this run was stopped by a station restart: its message is picked back up after it'), { code: 'RESTART_CUT' });
     const classify = typeof o.classify === 'function' ? o.classify : () => true;
     const redact = typeof o.redact === 'function' ? o.redact : (p) => p;
     const emit = typeof o.emit === 'function' ? o.emit : () => {};
@@ -1411,6 +1422,12 @@
     }
     function interruptedAttemptNote(a) {
       const n = Math.max(0, Math.floor(Number(a && a.tools) || 0));
+      if (a && a.resume === true) {
+        return '\n\nHOST NOTE — THIS REQUEST WAS INTERRUPTED AND IS BEING CONTINUED: StarNet restarted while this same request was being '
+          + 'worked on, after that attempt had begun ' + stepsWord(n) + '. Any tool result of it in this conversation already happened. '
+          + 'Continue the request now and finish only what is still missing: never repeat a step whose result is already here, and '
+          + 'check the current state before redoing a step whose result is not.';
+      }
       const how = (a && a.restart === false) ? 'An earlier request in this chat stopped on an error' : 'StarNet restarted while an earlier request in this chat was being worked on';
       return '\n\nHOST NOTE — AN EARLIER REQUEST WAS INTERRUPTED: ' + how + ', '
         + 'after that attempt had begun ' + stepsWord(n) + '. It was not run again. Any tool result of it in this conversation '
@@ -1743,7 +1760,9 @@
 
       // A re-delivered receipt whose run had already BEGUN tool steps (whichever process left it), or that already had its
       // one second go, is never run again (attemptOf, hub-delivery.js): before anything below can steer, supersede or start one.
-      if (priorAttempt && (priorAttempt.tools > 0 || priorAttempt.replays > 0)) { await reportInterruptedAttempt(chatId, agentId, msg, priorAttempt, inboxIds); return; }
+      // RESUME AFTER A RESTART: the one attempt a restart cut after it had begun tool steps is continued, once (restartResume above)
+      const resuming = !!(priorAttempt && priorAttempt.restart !== false && priorAttempt.tools > 0 && priorAttempt.replays === 0 && restartResume().on);
+      if (priorAttempt && !resuming && (priorAttempt.tools > 0 || priorAttempt.replays > 0)) { await reportInterruptedAttempt(chatId, agentId, msg, priorAttempt, inboxIds); return; }
 
       /* A FOLLOW-UP JOINS THE RUN IN FLIGHT (2026-10-11 — "they start a task and then stop repeatedly with no
          explanation as to why"). Every message used to ABORT this chat's working run and delete its partial, so a
@@ -1949,7 +1968,8 @@
       if (priorAttempt) {
         const ask = clipAsk(msg.text);
         const what = ask ? '"' + ask + '"' : 'your message';
-        await deliver(chatId, (priorAttempt.restart !== false ? '↻ StarNet restarted while it was working on ' + what + '. It had not begun any tool step yet'
+        if (resuming) await deliver(chatId, '↻ StarNet restarted while it was working on ' + what + '. Picking it back up now.', priorAttempt.runId, 'command', agentId);
+        else await deliver(chatId, (priorAttempt.restart !== false ? '↻ StarNet restarted while it was working on ' + what + '. It had not begun any tool step yet'
           : '↻ The first attempt at ' + what + ' stopped on an error before it began any tool step')
           + ', so nothing can happen twice — running it again now.', priorAttempt.runId, 'command', agentId);
       }
@@ -2073,7 +2093,8 @@
       let past;
       try {
         past = await history.replay({ chat: chatHistory, streamId: canonicalStreamId, agentId, shape: 'pairs',
-          excludeTurnId: priorAttempt ? inboundTurnId || TurnKinds.runTurnId(priorAttempt.runId) : undefined });
+          // a continued attempt KEEPS its earlier turn in view: those tool results are what it must not repeat
+          excludeTurnId: (priorAttempt && !resuming) ? inboundTurnId || TurnKinds.runTurnId(priorAttempt.runId) : undefined });
       } catch (e) {
         if (endOf(myRec)) { withdrawn = true; await abandoned(); return; }
         withdrawn = true; jobFacts.stopCode = 'station_fault'; jobFacts.error = 'This chat history could not be read';
@@ -2126,6 +2147,7 @@
         interruptedNote = interruptedAttemptNote(rec.interruptedAttempt);
         try { store.saveChatRecord(chatId, { interruptedAttempt: null }); } catch (e) { failNote('channels.hub.interruptedAttempt.clear', e); }
       }
+      if (resuming) interruptedNote = interruptedAttemptNote({ tools: priorAttempt.tools, restart: true, resume: true });
       const system = dockSystem(persona, dockBrief, isTask) + interruptedNote;
 
       // B5: if this agent runs at a bound BAY, its tools are that bay room's objects (resolveStation), not the
@@ -2416,6 +2438,10 @@
         // finally also covers preparation exits, always conditional on this exact owner.
         if (inflight.get(chatId) === myRec) inflight.delete(chatId);
       }
+
+      // STOPPED BY THE STATION'S OWN SHUTDOWN (restartResume): nothing is said and the receipt stays pending, so the next
+      // boot's inbox recovery runs this message again. Thrown, because a handler that returns settles its receipt.
+      if (state.reason === 'cancelled' && !state.errMsg) { const rr = restartResume(); if (rr.on && rr.shuttingDown) { withdrawn = true; throw restartCut(); } }
 
       // persist the assistant turn only on a real, non-error reply; build the outgoing text.
       if (state.errMsg) {
