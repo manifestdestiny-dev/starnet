@@ -324,7 +324,7 @@ const { makeChannelOutbound } = require('./channels/outbound.js');   // the ONE 
 const { parseSlackTokens } = require('./channels/slack.js');                       // slack stores its two tokens as ONE secret string
 const engineCredential = require('./engine-credential.js');                      // #89: the page's provider key, kept for unattended runs + the ONE no-credential sentence
 const channelSecretsMod = require('./channels/secrets.js');                        // T1.4: token-vs-config split + keychain migration
-const { makeConnectGateway } = require('./channels/discord.gateway.js');           // P2-E: the real Discord gateway WS client (inbound)
+const { makeConnectGateway, INTENT: DISCORD_INTENT } = require('./channels/discord.gateway.js');           // P2-E: the real Discord gateway WS client (inbound)
 const { makeSseHub, runTeeView } = require('./channels/sse.js');
 const { makeRunStreams, runStreamOf } = require('./run-streams.js');   // ONE stream per page for every run it watches (2026-10-21)
 const { makeHandoffHost } = require('./browser-handoff.js');   // STEP-IN: the agent hands its live browser to the Commander
@@ -13915,6 +13915,13 @@ function startDiscord(token, model, agentCfg) {
       connectGateway: makeConnectGateway({
         fetch: globalThis.fetch,
         WebSocketImpl: (typeof WebSocket !== 'undefined' ? WebSocket : undefined),
+        // SERVER CHANNELS: GUILD_MESSAGES delivers channel messages; without the privileged MESSAGE_CONTENT
+        // intent Discord fills in their text only when they @mention us (or are DMs). That is enough for
+        // "answer when mentioned". STARNET_DISCORD_MESSAGE_CONTENT=1 also asks for MESSAGE_CONTENT, which
+        // replies, wake words and /mention off need; it must be switched on for the bot in the Developer
+        // Portal first, or Discord closes the connection for good (4014).
+        intents: DISCORD_INTENT.GUILDS | DISCORD_INTENT.GUILD_MESSAGES | DISCORD_INTENT.DIRECT_MESSAGES
+          | (String(ENV('DISCORD_MESSAGE_CONTENT') || '') === '1' ? DISCORD_INTENT.MESSAGE_CONTENT : 0),
         now: () => Date.now(), random: Math.random,   // composition root injects real time/rng (heartbeat+backoff jitter)
         log: (m) => { try { console.log('  · [discord gw] ' + m); } catch (_) {} },
         onState: (s) => {
@@ -13936,6 +13943,18 @@ function startDiscord(token, model, agentCfg) {
           try { chanEmit('channel.connect', { channel: 'discord', ok: connected, state: emitState, detail: emitDetail }); } catch (_) {}
         }
       }),
+      // SERVER CHANNELS, the same three chat-owned settings the station's Telegram bot reads (startTelegram):
+      // a channel is closed until the owner sends /allow in it (allowedChats, wired by wireChannel), answers
+      // only when addressed unless /mention off, and can be called by the agent's name.
+      requireMention: (chatId) => {
+        try { const r = channelStore.getChatRecord(String(chatId)); return !(r && r.requireMention === false); }
+        catch (_) { return true; }
+      },
+      mentionPatterns: () => [(channelSecrets.discord && channelSecrets.discord.name) || ''],
+      observeUnmentioned: (chatId) => {
+        try { const r = channelStore.getChatRecord(String(chatId)); return !!(r && r.observeUnmentioned); }
+        catch (_) { return false; }
+      },
       ownerUserId: (channelSecrets.discord && channelSecrets.discord.ownerId) || '',
       onOwnerClaim: (uid) => { try { persistOwnerClaim('discord', uid); } catch (_) {} },
       ownerAdmission: (message) => channelOwnerAdmission('discord', message),   // pairing code, never first-DM-wins

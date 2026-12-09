@@ -11,7 +11,8 @@
      2. Open the WS. Wait for op 10 HELLO -> heartbeat_interval.
      3. Heartbeat every interval (first beat jittered) with op 1 { d: last_seq }. Track ACKs (op 11); a missed
         ACK means a zombied connection -> reconnect.
-     4. IDENTIFY (op 2) with the token + intents (GUILDS | DIRECT_MESSAGES). The channel is DM-only, and Discord
+     4. IDENTIFY (op 2) with the token + intents (default GUILDS | DIRECT_MESSAGES; the station adds
+        GUILD_MESSAGES for server channels, see startDiscord in index.js). By default the channel is DM-only, and Discord
         delivers DM text WITHOUT the privileged MESSAGE_CONTENT intent, so we never ask for it: forgetting that
         portal toggle used to kill the connection (close 4014) for nothing (2026-10-11 user report).
      5. On READY (dispatch): record session_id, resume_gateway_url, and our own bot user id (to ignore self).

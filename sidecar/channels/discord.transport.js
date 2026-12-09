@@ -46,6 +46,11 @@
     return {
       connect() { ensureGateway(); },
       disconnect() { closeGateway(); },
+      // our own user id as the gateway learned it on READY ('' before then, or when the gateway is a test double)
+      botUserId() {
+        try { const st = gateway && typeof gateway._state === 'function' ? gateway._state() : null; return (st && st.botUserId) ? String(st.botUserId) : ''; }
+        catch (_) { return ''; }
+      },
 
       // drain the buffer the gateway filled. The adapter never calls transport.connect(), so we open the gateway
       // lazily here on the first poll, and close it when the adapter aborts. Returns immediately when there's

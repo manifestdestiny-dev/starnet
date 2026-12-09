@@ -130,6 +130,7 @@ function station(kind, root) {
     channelNotice: () => async () => ({ ok: true }), publishCommandMenu() {}, telegramStatusLine() {},
     TELEGRAM_API_BASE: 'https://telegram.fixture', TELEGRAM_PERSONA: 'TELEGRAM-PERSONA', DISCORD_PERSONA: 'DISCORD-PERSONA',
     telegramTransportFetch: () => fetch, makeConnectGateway: () => () => { throw new Error('Explicit dispatch must not open a gateway'); },
+    DISCORD_INTENT: require('../sidecar/channels/discord.gateway.js').INTENT,
     normalizeProvider: p => p || 'openrouter', normalizeProviderId: p => ['custom','openrouter'].includes(p) ? p : '',
     providerRuntimeKey: (provider, key) => key || 'fixture-' + provider,
     providerRuntimeBaseUrl: provider => 'https://provider.fixture/' + provider,
