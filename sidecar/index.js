@@ -13954,6 +13954,8 @@ function startDiscord(token, model, agentCfg) {
       // GUEST DMs: Discord user ids (comma or space separated) whose DMs the agent answers with a channel
       // member's rights, never the owner's (discord.js). Unset: DMs stay the owner's alone.
       dmGuests: () => String(ENV('DISCORD_DM_USERS') || '').split(/[\s,]+/).filter(Boolean),
+      // THREADS: an @mention in an admitted channel opens a thread and the talk continues there un-pinged (discord.js)
+      replyInThread: () => String(ENV('DISCORD_THREADS') || '') === '1',
       observeUnmentioned: (chatId) => {
         try { const r = channelStore.getChatRecord(String(chatId)); return !!(r && r.observeUnmentioned); }
         catch (_) { return false; }

@@ -64,6 +64,32 @@
         return buffer.splice(0, buffer.length);
       },
 
+      // Open a public thread on a message. In Discord a thread started from a message takes that message's id.
+      // Never throws: { ok:true, threadId } or { ok:false, status } (403 when the bot may not create threads).
+      async startThread(channelId, messageId, name) {
+        try {
+          const res = await fetchImpl(apiBase + '/channels/' + encodeURIComponent(String(channelId)) + '/messages/' + encodeURIComponent(String(messageId)) + '/threads', {
+            method: 'POST',
+            headers: { 'Authorization': 'Bot ' + token, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: String(name || 'Chat').slice(0, 100), auto_archive_duration: 1440 })
+          });
+          if (!res || !res.ok) return { ok: false, status: res ? res.status : 0 };
+          let id; try { const j = await res.json(); id = j && j.id; } catch (_) {}
+          return id != null ? { ok: true, threadId: String(id) } : { ok: false, status: 0 };
+        } catch (_) { return { ok: false, status: 0 }; }
+      },
+      // What a channel id is: { ok:true, type, parentId, ownerId } or { ok:false, status }. Never throws.
+      async getChannel(channelId) {
+        try {
+          const res = await fetchImpl(apiBase + '/channels/' + encodeURIComponent(String(channelId)), {
+            method: 'GET', headers: { 'Authorization': 'Bot ' + token }
+          });
+          if (!res || !res.ok) return { ok: false, status: res ? res.status : 0 };
+          const j = (await res.json()) || {};
+          return { ok: true, type: Number(j.type), parentId: j.parent_id != null ? String(j.parent_id) : '', ownerId: j.owner_id != null ? String(j.owner_id) : '' };
+        } catch (_) { return { ok: false, status: 0 }; }
+      },
+
       // POST a message to a channel. Never throws — normalized SendResult for the adapter's resend.
       async send(channelId, text, sendOpts) {
         try {

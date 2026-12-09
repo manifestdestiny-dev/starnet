@@ -123,17 +123,70 @@
       if (Array.isArray(a)) return a.map(String).indexOf(String(chatId)) !== -1;
       return !!(a && typeof a.has === 'function' && a.has(String(chatId)));
     };
+    /* THREADS (opt-in: `replyInThread`). An @mention in an admitted channel opens a thread on that message and
+       the conversation moves into it: the message is delivered as the thread's first, the reply lands in the
+       thread, and inside one of OUR threads nobody has to @mention us again. Each thread is its own chat, so
+       its own conversation. A thread is open exactly while its parent channel is admitted. Commands ("/allow")
+       stay in the channel. When the thread cannot be created (no permission) the message is answered in the
+       channel as before. Hearing un-mentioned thread messages needs Discord's Message Content intent. */
+    const threadsOn = () => { try { return ((typeof o.replyInThread === 'function') ? o.replyInThread() : o.replyInThread) === true; } catch (_) { return false; } };
+    const threadParent = new Map();   // thread id -> parent channel id, for threads WE opened
+    const notOurThread = new Set();   // channel ids already looked up and found not to be one
+    const THREAD_TYPES = [10, 11, 12];
+    const threadName = (text) => String(text || '').replace(/<[@#][!&]?\d+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Chat';
+    async function routeThread(raw) {
+      if (!raw || !raw.guild_id || raw.id == null || raw.channel_id == null || (raw.author && raw.author.bot) || !threadsOn()) return raw;
+      const me = botId();
+      if (!me) return raw;
+      const cid = String(raw.channel_id);
+      if (threadParent.has(cid)) return raw;
+      if (baseAllowed(cid)) {
+        const n = normalize(raw, me);
+        const msg = n && n.message;
+        if (!msg || (msg.mentions || []).indexOf(me) === -1 || /^\//.test(msg.text)) return raw;
+        if (typeof transport.startThread !== 'function') return raw;
+        const made = await transport.startThread(cid, String(raw.id), threadName(msg.text));
+        if (!made || !made.ok || !made.threadId) return raw;
+        threadParent.set(made.threadId, cid);
+        return Object.assign({}, raw, { channel_id: made.threadId });
+      }
+      // an unknown channel: one of our threads from before a restart? Ask once and remember the answer.
+      if (notOurThread.has(cid) || typeof transport.getChannel !== 'function') return raw;
+      const ch = await transport.getChannel(cid);
+      if (ch && ch.ok && THREAD_TYPES.indexOf(ch.type) !== -1 && ch.ownerId === me && ch.parentId) threadParent.set(cid, ch.parentId);
+      else if (ch && (ch.ok || ch.status === 403 || ch.status === 404)) {   // a failed lookup (network, 5xx) is asked again
+        if (notOurThread.size > 5000) notOurThread.clear();
+        notOurThread.add(cid);
+      }
+      return raw;
+    }
+    const threadOpen = (chatId) => { const p = threadParent.get(String(chatId)); return p != null && baseAllowed(p); };
+    // A host that never offers `replyInThread` keeps the transport exactly as it was handed in.
+    let threadedTransport = transport;
+    if (o.replyInThread !== undefined) {
+      threadedTransport = Object.create(transport);
+      threadedTransport.getUpdates = function (args) {
+        const polled = transport.getUpdates(args);
+        if (!threadsOn()) return polled;
+        return Promise.resolve(polled).then(async (raws) => {
+          if (!Array.isArray(raws) || !raws.length) return raws;
+          const out = [];
+          for (const raw of raws) { let r = raw; try { r = await routeThread(raw); } catch (_) { r = raw; } out.push(r); }
+          return out;
+        });
+      };
+    }
     const baseRequireMention = (chatId) => (typeof o.requireMention === 'function') ? o.requireMention(chatId) : o.requireMention;
     adapter = makeChannelAdapter({
-      transport,
+      transport: threadedTransport,
       normalize: normalizeWithGuests,
       name: 'discord',
       maxMessageLength: MAX_MESSAGE_LENGTH,
-      allowedChats: (chatId) => guestChats.has(String(chatId)) || baseAllowed(chatId),
+      allowedChats: (chatId) => guestChats.has(String(chatId)) || baseAllowed(chatId) || threadOpen(chatId),
       // SERVER CHANNELS: the same group discipline Telegram has. `mentions` carries user ids here, so the name
       // the gate compares against is our id. The three settings below are the chat's own, read per message.
       botUsername: botId,
-      requireMention: (chatId) => guestChats.has(String(chatId)) ? false : baseRequireMention(chatId),   // a DM needs no @mention
+      requireMention: (chatId) => (guestChats.has(String(chatId)) || threadParent.has(String(chatId))) ? false : baseRequireMention(chatId),   // a guest DM or one of our threads needs no @mention
       mentionPatterns: o.mentionPatterns,
       observeUnmentioned: o.observeUnmentioned,
       ownerUserId: o.ownerUserId,

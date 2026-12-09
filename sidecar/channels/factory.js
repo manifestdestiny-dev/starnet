@@ -152,6 +152,7 @@ const ADAPTER_POLICY = Object.freeze({
   parkMs: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
   pollTimeoutSec: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
   requestTimeoutMs: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
+  replyInThread: { wired: ["discord"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   requireMention: { wired: ["telegram","telegram-bot","discord"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   sendNotice: { wired: ["telegram","telegram-bot","discord","slack","matrix","signal"], off: "The host keeps the adapter default or this platform does not support this dependency." },
   sleep: { wired: [], off: "The host keeps the adapter default or this platform does not support this dependency." },
