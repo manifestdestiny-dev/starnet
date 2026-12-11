@@ -135,6 +135,12 @@ function makeRunAuthority(opts) {
      the separate Full Access posture is a host-persisted operator choice checked by trustedNow(). */
   const unattendedGrants = normalizeUnattendedGrants(opts.unattendedGrants);
   const workbenchGranted = unattendedGrants.has('workbench');
+  /* ATTENDED WORKER PROCESS (fork, opt-in by the host). A delegated worker runs surface 'autonomous', so in ASK mode its
+     shell.exec and verify.run were removed before consent was ever consulted, even when the order came from a run a
+     person is watching and that run's consent broker is the worker's own. With this bit the two tools pass THIS gate
+     only; nothing is approved here. Each command still goes to the shared consent broker, i.e. to the person watching
+     the run that started the chain. Host-minted like the grants above: never from prompt text or tool output. */
+  const attendedProcess = opts.attendedProcess === true;
   const connectorsGranted = unattendedGrants.has('connectors');
   // Host-only delegation bridge. A worker keeps its own capability projection and the lead's consent
   // broker, but can reach that broker for MCP calls the lead's live authority permits. This is not a
@@ -162,7 +168,7 @@ function makeRunAuthority(opts) {
     }
     if (!trusted && surface !== 'interactive' && impact === IMPACTS.MEDIA_CONTROL) return false;
     // In ASK mode a host-process capability unattended requires the explicit per-run grant above.
-    if (!trusted && surface !== 'interactive' && impact === IMPACTS.WORKSPACE_PROCESS) return workbenchGranted;
+    if (!trusted && surface !== 'interactive' && impact === IMPACTS.WORKSPACE_PROCESS) return workbenchGranted || attendedProcess;
     return true;
   }
   function authorize(call, tool) {
@@ -228,7 +234,7 @@ function makeRunAuthority(opts) {
     if (!trusted && surface !== 'interactive' && impact === IMPACTS.MEDIA_CONTROL) {
       return { ok: false, impact, reason: 'ASK-mode unattended runs cannot use ' + impact };
     }
-    if (!trusted && surface !== 'interactive' && impact === IMPACTS.WORKSPACE_PROCESS && !workbenchGranted) {
+    if (!trusted && surface !== 'interactive' && impact === IMPACTS.WORKSPACE_PROCESS && !workbenchGranted && !attendedProcess) {
       return { ok: false, impact, reason: 'ASK-mode unattended runs cannot use ' + impact + ' without an explicit per-routine terminal grant' };
     }
     return { ok: true, impact, surface, isTask, isolated, ownerTrusted: ownerTrusted || undefined, masterBypass: masterBypass || undefined, fullAccess: agentFullAccess || undefined, granted: (!trusted && impact === IMPACTS.WORKSPACE_PROCESS && surface !== 'interactive') || undefined };

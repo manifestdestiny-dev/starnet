@@ -97,6 +97,19 @@ A.ok(!autonomousAuthority.authorize({}, { name: 'shell.exec', capability: 'workb
 /* UNATTENDED TERMINAL GRANT (2026-07-25) — a routine the Commander explicitly granted may use the terminal
    unattended. The grant is host-recorded (read off the durable cron job), never derivable from prompt text or
    Full Access; these lock both directions plus the whitelist that stops it widening. */
+// ATTENDED WORKER PROCESS (fork): the host bit lets the two workspace-process tools past this gate and nothing else
+{
+  const attended = makeRunAuthority({ surface: 'autonomous', isTask: true, attendedProcess: true });
+  A.ok(attended.authorize({}, { name: 'shell.exec', capability: 'workbench' }).ok && attended.authorize({}, { name: 'verify.run', capability: 'workbench' }).ok,
+    'an attended worker may reach shell.exec and verify.run (consent still decides each command)');
+  A.ok(attended.project({ name: 'shell.exec', capability: 'workbench' }), 'and is offered shell in its tool list');
+  A.ok(!makeRunAuthority({ surface: 'autonomous', isTask: true }).authorize({}, { name: 'shell.exec', capability: 'workbench' }).ok,
+    'CONTROL: without the bit an unattended worker is still refused');
+  A.ok(!makeRunAuthority({ surface: 'autonomous', isTask: true, attendedProcess: 'yes' }).authorize({}, { name: 'shell.exec', capability: 'workbench' }).ok,
+    'CONTROL: only the exact host value true counts');
+  A.eq(attended.authorize({}, { name: 'computer.use', capability: 'workbench' }).ok, autonomousAuthority.authorize({}, { name: 'computer.use', capability: 'workbench' }).ok,
+    'CONTROL: the bit widens nothing but workspace-process tools');
+}
 const grantedAuthority = makeRunAuthority({ surface: 'autonomous', isTask: true, unattendedGrants: ['workbench'] });
 A.ok(grantedAuthority.authorize({}, { name: 'shell.exec', capability: 'workbench' }).ok, 'a GRANTED unattended run may use shell');
 A.ok(grantedAuthority.authorize({}, { name: 'verify.run', capability: 'workbench' }).ok, 'the grant covers verify.run (same workspace-process class)');
