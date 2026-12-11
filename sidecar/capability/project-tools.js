@@ -102,6 +102,8 @@ function projectStation(agent, origin, role, facts) {
   if (ownerTrusted || unattendedGrants.indexOf('workbench') >= 0) add(stationWithObject(station, agentId, 'workbench'), ownerTrusted ? 'owner-dm' : 'routine-grant');
   if (ownerTrusted || unattendedGrants.indexOf('connectors') >= 0) add(stationWithConnectors(station, agentId, connectorIds), ownerTrusted ? 'owner-dm' : 'routine-grant');
   if (ownerTrusted) add(stationWithObject(station, agentId, 'orchestrator'), 'owner-dm');
+  // CHAIN OF COMMAND (fork, delegation-chain.js): a listed delegator handed work by the commanded run may pass it on
+  if (role.delegator === true) add(stationWithObject(station, agentId, 'orchestrator'), 'delegator');
   // a group chat's LEAD may stand in a bay room (router.stationFor), which bypasses composeOffice: confer the kit directly
   if (role.lead && Array.isArray(origin.groupTools)) add(stationWithObject(station, agentId, 'orchestrator'), 'group-lead');
   /* FULL POWER is capability authority: every execution object family and every configured connector. The
@@ -141,6 +143,8 @@ function projectTools(agent, origin, role, facts) {
 
   // TOOLSET kill-switch: a family the Commander switched OFF in the TOOLSETS console never reaches this run.
   let resolved = enforceSyntheticOnly(resolveTools(agentId, station, undefined, { disabledCaps: unrestricted ? new Set() : facts.disabledCaps }), realDesktopAuthority);
+  // a DELEGATOR keeps team.dispatch and team.subagents from that kit, nothing else (no new agents, clones or routines)
+  if (role.delegator === true && !role.lead && !origin.ownerTrusted) resolved.tools = resolved.tools.filter(name => !require('../delegation-chain.js').withheldFromDelegator(name));
   const injected = {};
   if (Array.isArray(origin.groupTools)) {
     // Host-created closures scope these tools to this exact live group turn (registered by the caller). They cannot

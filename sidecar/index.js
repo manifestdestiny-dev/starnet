@@ -15868,6 +15868,11 @@ let _shuttingDown = false;
 /* STARNET_WORKER_SHELL: agent ids (comma or space separated, or *) whose DELEGATED runs keep shell.exec and verify.run when
    the chain began at a watched browser run. Unset: workers lose them, as before. */
 const WORKER_SHELL_IDS = String(ENV('WORKER_SHELL') || '').split(/[\s,]+/).filter(Boolean);
+/* STARNET_DELEGATORS (sidecar/delegation-chain.js): which agents may pass work on when handed work, and to whom.
+   STARNET_DISPATCH_MAX_WORKERS: most workers one team.dispatch call may start (0/unset = no limit, as upstream). */
+const DelegationChain = require('./delegation-chain.js');
+const DELEGATORS = DelegationChain.parse(ENV('DELEGATORS'));
+const DISPATCH_MAX_WORKERS = Math.max(0, Math.floor(Number(ENV('DISPATCH_MAX_WORKERS')) || 0));
 function workerShellFor(agentId) { return WORKER_SHELL_IDS.indexOf('*') >= 0 || WORKER_SHELL_IDS.indexOf(String(agentId || '')) >= 0; }
 /* RESUME AFTER A RESTART (STARNET_RESUME_AFTER_RESTART=1; off, nothing changes). A graceful shutdown ends every run
    'cancelled' and books it, which is right for a Quit but leaves nothing to pick back up after a deploy. With this on,
@@ -25671,6 +25676,8 @@ async function runOnceCore(o) {
   // passes it on). A listed worker in such a chain keeps its command tools, each command still asked through the
   // chain's shared consent broker (inputpolicy.js attendedProcess; STARNET_WORKER_SHELL).
   const attendedRoot = surface === 'interactive' || o.attendedRoot === true;
+  // CHAIN OF COMMAND: this run's place in the hand-off chain, from host-passed options only (delegation-chain.js)
+  const delegation = DelegationChain.facts(DELEGATORS, { agentId, delegated: !!o.delegatedBy, depth: o.delegatedBy ? o.delegationDepth : 0, chain: o.delegatedBy ? o.delegationChain : [] });
   const attendedProcess = !!o.delegatedBy && o.attendedRoot === true && !!o.consent && workerShellFor(agentId);
   const userControlAuthority = makeRunAuthority({
     surface, isTask, environment: executionEnvironment.forAgent(agentId), confirm: o.prompt, unattendedGrants, ownerTrusted, attendedProcess,
@@ -26389,6 +26396,7 @@ async function runOnceCore(o) {
     // deliberately NOT reusing `agentFullAccess` (declared further down) so this stays order-independent.
     approvalPosture: () => (!hostPowerWithheldFor(o) && (FULL_ACCESS || ((agentRoster.get(agentId) || {}).approvalMode === 'full'))) ? 'full' : 'ask',
     perWorker: ORCH_PER_WORKER, workerMaxIters: ORCH_WORKER_MAX_ITERS, newId: () => crypto.randomUUID(),
+    maxWorkers: DISPATCH_MAX_WORKERS,
     dispatchTimeoutMs: ORCH_DISPATCH_TIMEOUT_MS,   // minutes, not the 30s fast-tool cap (see constant)
     // Saved session metadata is available headlessly; visual delivery still uses
     // the page bridge and recovers from the durable run ledger on reconnect.
@@ -26731,7 +26739,7 @@ async function runOnceCore(o) {
   const projectionAgent = { id: agentId };
   const projectionOrigin = { surface, floorless: !!o.floorless, ownerTrusted, trigger, cronJobId: o.cronJobId, isTask, station: o.station,
     extraObjects: o.extraObjects, unattendedGrants, enabledToolsets: o.enabledToolsets, groupTools: Array.isArray(o.groupTools) ? o.groupTools : undefined };
-  const projectionRole = { lead: !!o.lead, delegatedBy: o.delegatedBy || '' };
+  const projectionRole = { lead: !!o.lead, delegatedBy: o.delegatedBy || '', delegator: delegation.delegator };
   const projectionFacts = {
     registry, authority: userControlAuthority, connectorIds: connectors.ids(), disabledCaps: disabledCapsSet(), unrestrictedHost: unrestrictedHostNow(), fullPower: fullPowerNow() && !remoteMachineNow(),
     realDesktopAuthority, executionProfile, widgetScope, internalBriefTools, deferralOff,
@@ -26931,6 +26939,7 @@ async function runOnceCore(o) {
     authorize: userControlAuthority.authorize,
     userControl: userControlAuthority,
     attendedRoot,   // host-minted: handed to the workers this run dispatches
+    delegation,     // host-minted: depth, ancestors and (for a delegator) its crew; team.dispatch enforces it
     // Host-minted: the worker runs team.spawn / dispatch / resume start join THIS run's spend pool (bug d3a76db3)
     spendPool,
     // Delegation carries a live, MCP-only authority bridge alongside the existing consent broker.
@@ -28243,6 +28252,7 @@ async function runOnceCore(o) {
     teamNote += stageTeam.note;
     for (const [aid, ident] of agentRoster) {
       if (aid === agentId || stageTeam.leaves(aid)) continue;
+      if (delegation.delegator && delegation.crew.indexOf(aid) < 0) continue;   // a delegator is shown its own crew only
       if (grantedRun) { lines.push('  - ' + aid); continue; }   // GHSA-2hpj NEW-1: a granted run lists its crew by id only
       const track = String((ident && ident.track) || '').trim();
       if (track) anyTrack = true;
