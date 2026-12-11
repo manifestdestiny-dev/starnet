@@ -360,7 +360,7 @@ async function runOnceMatrix(root, scenario, opts) {
     prefixLaneOn: suffix => h.prefix[suffix] === true,
     lastToolFootprintLog: '',
     // the fork's opt-in chain of command and worker shell, both OFF here: the census pins the default (upstream) matrix
-    DelegationChain: req(root, 'sidecar/delegation-chain.js'), DELEGATORS: new Map(), workerShellFor: () => false,
+    DelegationChain: req(root, 'sidecar/delegation-chain.js'), DELEGATORS: new Map(), workerShellFor: () => false, UNATTENDED_DELEGATION_IDS: [],
     ProjectTools: projectToolsMod
   };
   if (opts.extend) Object.assign(ctx, opts.extend);

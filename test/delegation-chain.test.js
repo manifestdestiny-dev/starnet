@@ -101,5 +101,29 @@ const ROOT = path.resolve(__dirname, '..');
   await mk(ro).run({ workers: [{ agentId: 'foreman', prompt: 'a' }, { agentId: 'copywriter', prompt: 'b' }, { agentId: 'envoy', prompt: 'c' }] }, ctxOf('agent', lead));
   A.eq(ro.calls.length, 3, 'CONTROL: no cap starts all 3');
 
+  // ---- 4. unattended chain starters (STARNET_UNATTENDED_DELEGATION) and the consent tier that lets them dispatch ----
+  const starter = DC.facts(map, { agentId: 'agent', delegated: false, unattendedLead: true });
+  A.ok(starter.delegator && starter.depth === 0 && starter.crew === null, 'an unattended starter with no crew list is a depth-0 delegator over the whole roster');
+  A.eq(DC.refusal(starter, 'researcher'), '', 'it may hand work to anyone, as the commanded run can');
+  const starter2 = DC.facts(map, { agentId: 'foreman', delegated: false, unattendedLead: true });
+  A.ok(/not on your crew/.test(DC.refusal(starter2, 'researcher')) && DC.refusal(starter2, 'envoy') === '', 'a starter that has a crew list keeps to it');
+  A.ok(!DC.facts(map, { agentId: 'foreman', delegated: true, unattendedLead: true }).unattended, 'a handed-over run is never an unattended starter');
+  const n3 = DC.next(starter, 'agent');
+  A.ok(DC.facts(map, { agentId: 'foreman', delegated: true, depth: n3.delegationDepth, chain: n3.delegationChain }).delegator, 'its overseers are depth 1 and may hand on, so the two-level chain works unattended too');
+
+  const { makeConsentBroker } = require('../sidecar/permissions.js');
+  const dispatch = { name: 'team.dispatch', capability: 'orchestrator', scope: 'execute', requiresConsent: true };
+  const broker = (extra) => makeConsentBroker(Object.assign({ surface: 'autonomous', agentId: 'agent' }, extra));
+  const verdict = async (b, tool) => { const d = await b({ id: 'c1', name: tool.name, args: { workers: [] } }, tool); return !!(d && d.allow === true); };
+  A.eq(await verdict(broker({}), dispatch), false, 'CONTROL: an unattended run with no grant may not dispatch');
+  A.eq(await verdict(broker({ delegationGrant: () => true }), dispatch), true, 'the host grant lets an unattended run dispatch');
+  A.eq(await verdict(broker({ delegationGrant: () => false }), dispatch), false, 'CONTROL: a grant that says no (tainted run) does not');
+  for (const name of ['team.spawn', 'team.summon', 'routine.create', 'shell.exec'])
+    A.eq(await verdict(broker({ delegationGrant: () => true }), { name, capability: name === 'shell.exec' ? 'workbench' : 'orchestrator', scope: 'execute', requiresConsent: true }), false, 'the grant covers team.dispatch only, not ' + name);
+
+  // the hub hands the run the owner-sender fact; the run host is its only reader
+  const hubSrc = require('fs').readFileSync(path.join(ROOT, 'sidecar/channels/hub.js'), 'utf8');
+  A.ok(/ownerSender: \(!lineWithheld && senderIsOwner === true\) \|\| undefined/.test(hubSrc), 'the hub passes ownerSender from its own owner check, withheld on a withheld line');
+
   A.report('delegation-chain.test');
 })().catch(e => { console.error(e); process.exit(1); });

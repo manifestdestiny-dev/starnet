@@ -135,6 +135,9 @@
     // UNATTENDED IMAGES GRANT (2026-10-18): the Commander's recorded per-ROUTINE "may make images" approval. Same
     // injection shape and same host-only sourcing as terminalGrant. Default: none.
     const studioGrant = typeof opts.studioGrant === 'function' ? opts.studioGrant : null;
+    // UNATTENDED DELEGATION (fork): the host's word that THIS run may hand work to its crew with nobody watching. Same
+    // injection shape and host-only sourcing as terminalGrant. Default: none.
+    const delegationGrant = typeof opts.delegationGrant === 'function' ? opts.delegationGrant : null;
     // the capability the images grant may unlock. 'studio' = image_generate. Overridable for tests.
     const STUDIO_CAP = opts.studioCap || 'studio';
     // what an autonomous run is told when an ungranted image_generate is refused: the host knows whether this is a
@@ -232,6 +235,18 @@
       try { return studioGrant(call, tool) === true; } catch (_) { return false; }
     }
 
+    /* UNATTENDED DELEGATION (fork) — lets a run the host marked hand work to its crew with nobody watching. Narrow:
+         • autonomous only (an interactive run keeps its live prompt)
+         • exactly team.dispatch: no clone, no new agent, no routine, no other tool
+         • the injected predicate must confirm THIS run carries the host's mark
+       It approves starting the workers, nothing they do: each worker still runs under its own gates. */
+    function delegationAutonomy(call, tool) {
+      if (!delegationGrant) return false;
+      if (surface !== 'autonomous') return false;
+      if (!tool || tool.name !== 'team.dispatch') return false;
+      try { return delegationGrant(call, tool) === true; } catch (_) { return false; }
+    }
+
     function sessionSet(create) {
       let s = grantsSession.get(sessionKey);
       if (!s && create) { s = new Set(); grantsSession.set(sessionKey, s); }
@@ -267,6 +282,7 @@
       // dead code. Still below the hardline floor (tier 1), so protected paths remain unwritable.
       if (terminalAutonomy(call, tool)) return { allow: true, scope: scope, reason: 'per-routine unattended terminal grant' };
       if (connectorAutonomy(call, tool)) return { allow: true, scope: scope, reason: 'per-routine unattended connector grant' };
+      if (delegationAutonomy(call, tool)) return { allow: true, scope: scope, reason: 'unattended delegation grant' };
       // 2.5 EXEC LOCKOUT — an UNATTENDED run may NEVER execute a command off a cached/pre-blessed grant: only a
       // live human (interactive surface), or the explicit per-routine grant in tier 2.4, can approve shell. This
       // keeps "no autonomous shell" un-pre-blessable — a permanent `always` grant a human gave once does NOT
