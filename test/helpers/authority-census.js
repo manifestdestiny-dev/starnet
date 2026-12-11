@@ -359,6 +359,8 @@ async function runOnceMatrix(root, scenario, opts) {
     followupFactsFor: () => h.followups,
     prefixLaneOn: suffix => h.prefix[suffix] === true,
     lastToolFootprintLog: '',
+    // the fork's opt-in chain of command and worker shell, both OFF here: the census pins the default (upstream) matrix
+    DelegationChain: req(root, 'sidecar/delegation-chain.js'), DELEGATORS: new Map(), workerShellFor: () => false,
     ProjectTools: projectToolsMod
   };
   if (opts.extend) Object.assign(ctx, opts.extend);
@@ -553,10 +555,10 @@ async function projectMatrix(root, scenario, overrides) {
   const unattendedGrants = surface === 'interactive' ? [] : Array.from(inputpolicy.normalizeUnattendedGrants(o.unattendedGrants));
   const executionProfile = profiles.resolve(h.profile, { approvalMode: hostPowerWithheld ? 'ask' : h.approvalMode, backendId: 'local', physicalDesktopLease: remoteDesktopAuthorized });
   const authority = inputpolicy.makeRunAuthority({ surface, isTask: !!o.isTask, environment: null, confirm: o.prompt, unattendedGrants, ownerTrusted,
-    remoteDesktopAuthorized, masterBypass: stationBypass, fullAccess: () => agentFull, connectorAuthority: o.connectorAuthority });
+    remoteDesktopAuthorized, masterBypass: stationBypass, fullAccess: () => agentFull, connectorAuthority: o.connectorAuthority, attendedProcess: o.attendedProcess === true });
   const origin = { surface, floorless: !!o.floorless, ownerTrusted, trigger: o.trigger || 'directive', cronJobId: o.cronJobId, isTask: !!o.isTask,
     station: o.station, extraObjects: o.extraObjects, unattendedGrants, enabledToolsets: o.enabledToolsets, groupTools: o.groupTools };
-  const role = { lead: !!o.lead, delegatedBy: o.delegatedBy || '' };
+  const role = { lead: !!o.lead, delegatedBy: o.delegatedBy || '', delegator: o.delegator === true };   // delegator: the fork's chain of command
   const facts = {
     registry, authority, connectorIds: h.connectorIds.slice(), disabledCaps: h.disabledCaps, unrestrictedHost,
     realDesktopAuthority: remoteDesktopAuthorized || (unrestrictedHost && h.computerAvailable), executionProfile,

@@ -226,6 +226,8 @@
   const AGG_SHORT_ROOM = 200;         // below this much kept text a shortened row carries the SHORT marker
   const { note: failNote } = (typeof require === 'function') ? require('../../failopen.js') : { note: function (tag, e) { console.warn('[failopen] ' + tag + ':', (e && e.message) || e); } };
   const RunPaths = (typeof require === 'function') ? require('../../run-paths.js') : null;
+  // CHAIN OF COMMAND (fork): absent (a browser bundle) every hand-off follows upstream's rules
+  const DelegationChain = (typeof require === 'function') ? require('../../delegation-chain.js') : { refusal: () => '', next: () => ({}) };
   /* TYPED OUTCOMES: a worker's result is 'done' only when its run SUCCEEDED (frontend/app/runoutcome.js): a reply the provider
      cut ends 'done' + finishReason 'length' and is PARTIAL work — the lead must never build on it as a finished hand-off, and the
      dispatch's "N done" never counts it. The row names that outcome (outcome / finishReason) only when it is not a success, so a
@@ -1160,6 +1162,9 @@
           const session = String((w && w.session) || '').trim().slice(0, 80);
           if (!ID_RE.test(aid)) return { agentId: aid, error: 'invalid agentId' };
           if (aid === leadId) return { agentId: aid, error: 'cannot delegate to yourself' };
+          // CHAIN OF COMMAND: a delegator hands work to its own crew only, never back up the chain, never a third level
+          const chainRefusal = DelegationChain.refusal(ctx && ctx.delegation, aid);
+          if (chainRefusal) return { agentId: aid, error: chainRefusal };
           if (!crew.has(aid)) return { agentId: aid, error: 'no such live worker — summon them first, or check the agentId against YOUR TEAM.' + crewIdsHint(crew, leadId) };
           const contract = resultSchemaOf(w && w.resultSchema);
           if (!contract.ok) return { agentId: aid, error: 'invalid result contract: ' + contract.error };
@@ -1282,6 +1287,7 @@
               runId: workerRunId, trigger: 'directive', surface: 'autonomous',
               parentRunId: ctx && ctx.runId, delegatedBy: (ctx && ctx.agentId) || '',
               attendedRoot: !!(ctx && ctx.attendedRoot === true),   // the chain began at a watched run (index.js attendedRoot)
+              ...DelegationChain.next(ctx && ctx.delegation, ctx && ctx.agentId),   // depth and ancestors, for the worker's own hand-offs
               // SESSION TARGETING: the run host files a run under its streamId (runStore.record + the durable
               // transcript) and scopes its working memory to that stream. Absent -> undefined, byte-identical to
               // the pre-2026-07-30 call. This is the DURABLE half; deliverToSession is the visible one.
