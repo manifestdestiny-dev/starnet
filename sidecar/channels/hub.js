@@ -2310,6 +2310,9 @@
             // master bypass) is inherited only when that sender is the bound owner in a direct chat (a SEND TO hand-off: as
             // the sending job's sender was, lineWithheld above).
             channelSender: runChannelSender, channelSenderOwner: runChannelSenderOwner,
+            // the sender is this hub's owner or a co-owner, in ANY chat (isOwnerFor): what STARNET_UNATTENDED_DELEGATION reads.
+            // Not Full Power and not ownerTrusted: it only lets a listed agent hand work to its crew (index.js unattendedLead).
+            ownerSender: (!lineWithheld && senderIsOwner === true) || undefined,
             // ...but ONLY for who answers a consent prompt. A phone has no floor to place props on, so this run
             // composes the headless office either way. Without this, /approvals on silently cut the agent from
             // the full autonomous office to compute-only (2 tools) — THE MOAT is floor-real placement, and there

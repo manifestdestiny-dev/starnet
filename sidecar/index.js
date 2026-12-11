@@ -15872,6 +15872,8 @@ const WORKER_SHELL_IDS = String(ENV('WORKER_SHELL') || '').split(/[\s,]+/).filte
    STARNET_DISPATCH_MAX_WORKERS: most workers one team.dispatch call may start (0/unset = no limit, as upstream). */
 const DelegationChain = require('./delegation-chain.js');
 const DELEGATORS = DelegationChain.parse(ENV('DELEGATORS'));
+// STARNET_UNATTENDED_DELEGATION: agent ids that may hand work to their crew from an owner's channel message or their own routine
+const UNATTENDED_DELEGATION_IDS = String(ENV('UNATTENDED_DELEGATION') || '').split(/[\s,]+/).filter(Boolean);
 const DISPATCH_MAX_WORKERS = Math.max(0, Math.floor(Number(ENV('DISPATCH_MAX_WORKERS')) || 0));
 function workerShellFor(agentId) { return WORKER_SHELL_IDS.indexOf('*') >= 0 || WORKER_SHELL_IDS.indexOf(String(agentId || '')) >= 0; }
 /* RESUME AFTER A RESTART (STARNET_RESUME_AFTER_RESTART=1; off, nothing changes). A graceful shutdown ends every run
@@ -25677,7 +25679,12 @@ async function runOnceCore(o) {
   // chain's shared consent broker (inputpolicy.js attendedProcess; STARNET_WORKER_SHELL).
   const attendedRoot = surface === 'interactive' || o.attendedRoot === true;
   // CHAIN OF COMMAND: this run's place in the hand-off chain, from host-passed options only (delegation-chain.js)
-  const delegation = DelegationChain.facts(DELEGATORS, { agentId, delegated: !!o.delegatedBy, depth: o.delegatedBy ? o.delegationDepth : 0, chain: o.delegatedBy ? o.delegationChain : [] });
+  // ...or it STARTS a chain with nobody watching: the owner (or a co-owner) wrote to this agent in a channel, or this is the
+  // agent's own routine. Never a line's stage, a hand-off, or a run that is already a lead or owner-trusted.
+  const unattendedLead = !o.delegatedBy && !o.lead && !ownerTrusted && surface === 'autonomous' && !o.lineId && o.runsLine !== true && !o.lineHop
+    && UNATTENDED_DELEGATION_IDS.indexOf(String(agentId)) >= 0
+    && ((o.channelSender === true && o.ownerSender === true) || (isRoutineTrigger(o.trigger || 'directive') && !!o.cronJobId));
+  const delegation = DelegationChain.facts(DELEGATORS, { agentId, delegated: !!o.delegatedBy, depth: o.delegatedBy ? o.delegationDepth : 0, chain: o.delegatedBy ? o.delegationChain : [], unattendedLead });
   // one journal line per hand-off, so the chain can be followed from the service log (who handed what to whom, how deep)
   if (o.delegatedBy && !o.internal && !o.outputOnly) { try { console.log('[chain] ' + delegation.chain.concat([agentId]).join(' > ') + ' depth=' + delegation.depth + ' run=' + runId + (delegation.delegator ? ' (may hand on to: ' + delegation.crew.join(',') + ')' : '')); } catch (_) {} }
   const attendedProcess = !!o.delegatedBy && o.attendedRoot === true && !!o.consent && workerShellFor(agentId);
@@ -26885,6 +26892,9 @@ async function runOnceCore(o) {
     // terminal lane hit). Same predicate source (`revokedByTaint`) on both sides.
     // final review #1: an owner DM is not a terminal grant (an ask-first agent's owner DM asks in the chat; Full Access bypasses)
     terminalGrant: (call, tool) => !execution.taintedBy() && unattendedGrants.indexOf('workbench') >= 0,
+    // UNATTENDED DELEGATION (fork): this run may hand work to its crew with nobody watching (unattendedLead above). Lifted by
+    // taint like the grants around it: once the run has read outside content it can no longer start workers unasked.
+    delegationGrant: (call, tool) => unattendedLead && !execution.taintedBy(),
     // UNATTENDED CONNECTOR GRANT: same host-side source as the authority gate, so an offered MCP tool can
     // never be refused by consent (the incoherent state the terminal lane hit before this was wired).
     connectorGrant: (call, tool) => !execution.taintedBy() && unattendedGrants.indexOf('connectors') >= 0,
@@ -28254,7 +28264,7 @@ async function runOnceCore(o) {
     teamNote += stageTeam.note;
     for (const [aid, ident] of agentRoster) {
       if (aid === agentId || stageTeam.leaves(aid)) continue;
-      if (delegation.delegator && delegation.crew.indexOf(aid) < 0) continue;   // a delegator is shown its own crew only
+      if (delegation.delegator && delegation.crew && delegation.crew.indexOf(aid) < 0) continue;   // a delegator is shown its own crew only
       if (grantedRun) { lines.push('  - ' + aid); continue; }   // GHSA-2hpj NEW-1: a granted run lists its crew by id only
       const track = String((ident && ident.track) || '').trim();
       if (track) anyTrack = true;
