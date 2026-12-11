@@ -25678,6 +25678,8 @@ async function runOnceCore(o) {
   const attendedRoot = surface === 'interactive' || o.attendedRoot === true;
   // CHAIN OF COMMAND: this run's place in the hand-off chain, from host-passed options only (delegation-chain.js)
   const delegation = DelegationChain.facts(DELEGATORS, { agentId, delegated: !!o.delegatedBy, depth: o.delegatedBy ? o.delegationDepth : 0, chain: o.delegatedBy ? o.delegationChain : [] });
+  // one journal line per hand-off, so the chain can be followed from the service log (who handed what to whom, how deep)
+  if (o.delegatedBy && !o.internal && !o.outputOnly) { try { console.log('[chain] ' + delegation.chain.concat([agentId]).join(' > ') + ' depth=' + delegation.depth + ' run=' + runId + (delegation.delegator ? ' (may hand on to: ' + delegation.crew.join(',') + ')' : '')); } catch (_) {} }
   const attendedProcess = !!o.delegatedBy && o.attendedRoot === true && !!o.consent && workerShellFor(agentId);
   const userControlAuthority = makeRunAuthority({
     surface, isTask, environment: executionEnvironment.forAgent(agentId), confirm: o.prompt, unattendedGrants, ownerTrusted, attendedProcess,
