@@ -15865,6 +15865,10 @@ server.listen(PORT, '127.0.0.1', async () => {
    is nothing the sidecar can hook there. Everything below is best-effort + individually try-guarded so one slow
    teardown never blocks the rest. */
 let _shuttingDown = false;
+/* STARNET_WORKER_SHELL: agent ids (comma or space separated, or *) whose DELEGATED runs keep shell.exec and verify.run when
+   the chain began at a watched browser run. Unset: workers lose them, as before. */
+const WORKER_SHELL_IDS = String(ENV('WORKER_SHELL') || '').split(/[\s,]+/).filter(Boolean);
+function workerShellFor(agentId) { return WORKER_SHELL_IDS.indexOf('*') >= 0 || WORKER_SHELL_IDS.indexOf(String(agentId || '')) >= 0; }
 /* RESUME AFTER A RESTART (STARNET_RESUME_AFTER_RESTART=1; off, nothing changes). A graceful shutdown ends every run
    'cancelled' and books it, which is right for a Quit but leaves nothing to pick back up after a deploy. With this on,
    a run the shutdown itself stopped is left the way a crash would leave it, except that its spend is booked:
@@ -25663,8 +25667,13 @@ async function runOnceCore(o) {
     return now.id === 'this-computer' ? now : executionProfile;
   };
   const unrestrictedHostNow = () => executionProfiles.reachesWholeHost(reachProfileNow(), fullPowerNow()) && !remoteMachineNow();
+  // ATTENDED ROOT: this run is watched in the browser, or was handed work down a chain that began at one (team.dispatch
+  // passes it on). A listed worker in such a chain keeps its command tools, each command still asked through the
+  // chain's shared consent broker (inputpolicy.js attendedProcess; STARNET_WORKER_SHELL).
+  const attendedRoot = surface === 'interactive' || o.attendedRoot === true;
+  const attendedProcess = !!o.delegatedBy && o.attendedRoot === true && !!o.consent && workerShellFor(agentId);
   const userControlAuthority = makeRunAuthority({
-    surface, isTask, environment: executionEnvironment.forAgent(agentId), confirm: o.prompt, unattendedGrants, ownerTrusted,
+    surface, isTask, environment: executionEnvironment.forAgent(agentId), confirm: o.prompt, unattendedGrants, ownerTrusted, attendedProcess,
     // this computer's input/screen authority: a REMOTE SSH agent's Full Power never reaches it
     remoteDesktopAuthorized, masterBypass: stationBypassNow() && !remoteMachineNow(), fullAccess: () => agentFullAccessNow() && !remoteMachineNow(), hostFenced: reachFenced,
     connectorAuthority: o.connectorAuthority
@@ -26921,6 +26930,7 @@ async function runOnceCore(o) {
     deliveryOrigin: o.deliveryOrigin || (streamId ? { streamId: streamId, sessionId: streamId, sessionTitle: o.sessionTitle || '' } : null),
     authorize: userControlAuthority.authorize,
     userControl: userControlAuthority,
+    attendedRoot,   // host-minted: handed to the workers this run dispatches
     // Host-minted: the worker runs team.spawn / dispatch / resume start join THIS run's spend pool (bug d3a76db3)
     spendPool,
     // Delegation carries a live, MCP-only authority bridge alongside the existing consent broker.
