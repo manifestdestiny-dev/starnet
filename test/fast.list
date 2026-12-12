@@ -1935,3 +1935,4 @@ test/granted-context.approval-line.test.js
 test/browser-signin-survives.test.js
 test/group-idbar-no-face.test.js
 test/delegation-chain.test.js
+test/cron.silent-upstream.test.js
