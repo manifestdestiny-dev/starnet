@@ -9314,6 +9314,7 @@ function settleCronWorkitem(runId, reason, facts) {
 }
 // the autonomous tick driver — pure orchestration with every ambient dep injected here
 // (timer/now/id/fs/provider credentials).
+const SILENT_UPSTREAM_OK = String(ENV('SILENT_UPSTREAM_OK') || '') === '1';
 function cronContextFor(job, jobs) {
   const refs = cronStringList(job && job.contextFrom, 8, /^[A-Za-z0-9_-]{1,40}$/);
   if (!refs.length) return '';
@@ -9323,8 +9324,15 @@ function cronContextFor(job, jobs) {
     seen.add(id);
     const src = cronStore.getJob(jobs, id);
     if (!src) throw new Error('upstream routine ' + id + ' does not exist');
-    if (src.lastStatus !== 'ok' || !String(src.lastOutput || '').trim() || String(src.lastOutput).trim() === '[SILENT]') throw new Error('upstream routine ' + (src.name || id) + ' has no successful output');
-    const body = PromptScrub.scrubStored(String(src.lastOutput)).slice(0, Math.min(8000, budget)); budget -= body.length;   // scrub, then cut
+    // A SILENT UPSTREAM IS AN ANSWER (fork, STARNET_SILENT_UPSTREAM_OK=1): every unattended run is told to reply exactly
+    // "[SILENT]" when it has nothing to report, so a crew member with a quiet day does just that, and upstream then failed
+    // every routine built on its report (one silent daily log took down the substation report and the nightly report
+    // above it). With the setting on, a routine that ran clean and stayed silent is passed on as "nothing to report".
+    // A routine that failed or never ran still stops the pipeline.
+    const silentUpstream = String(src.lastOutput || '').trim() === '[SILENT]';
+    if (src.lastStatus !== 'ok' || !String(src.lastOutput || '').trim() || (silentUpstream && !SILENT_UPSTREAM_OK)) throw new Error('upstream routine ' + (src.name || id) + ' has no successful output');
+    const body = silentUpstream ? 'Nothing to report. (This routine ran and had nothing to report.)'
+      : PromptScrub.scrubStored(String(src.lastOutput)).slice(0, Math.min(8000, budget)); budget -= body.length;   // scrub, then cut
     blocks.push('### ' + String(src.name || id).slice(0, 120) + ' [' + id + ']\n' + body);
     if (budget <= 0) break;
   }
