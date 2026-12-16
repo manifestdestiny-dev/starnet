@@ -2642,6 +2642,12 @@ const agentRoster = new Map();
 // and spread its prior-unknown keys UNDER the known ones on save — forward-compatible field preservation, so
 // old code round-trips new state losslessly instead of eating it. Additive: absent for agents never pushed raw.
 const agentRosterRaw = new Map();
+// station fork: agents the operator pins to Full Access in the server's own config (STARNET_FULL_ACCESS_AGENTS=id,id).
+// A StarNet page hydrates its crew from its own save and pushes that roster when it opens, and lowering is never refused,
+// so an agent raised on the server went back to ask-first on the next page load. A pinned agent is held at Full Access
+// every time the roster is loaded or replaced (replaceAgentRoster) and cannot be lowered through /api/agent/approval;
+// its reach (execution profile) is whatever the roster holds. Unset: nothing changes.
+const FULL_ACCESS_AGENT_IDS = new Set(String(ENV('FULL_ACCESS_AGENTS') || '').split(/[\s,]+/).filter(id => /^[A-Za-z0-9_-]{1,40}$/.test(id)));
 // P1.1: the roster envelope's updatedAt (ms). Written by saveAgentRoster into { version, updatedAt, agents } and
 // read by handleRoster's anti-clobber gate (mirrors savestore's updatedAt regression refusal). 0 until first
 // push/load — a legacy on-disk { version:1, agents } (no updatedAt) loads as 0, so any first write is accepted.
@@ -2703,7 +2709,7 @@ function replaceAgentRoster(list) {
     const id = a && String(a.agentId || '');
     if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) continue;
     if (a && typeof a === 'object') agentRosterRaw.set(id, a);   // stash the raw record so unknown fields survive re-save
-    const approvalMode = ((a && a.approvalMode) === 'full') ? 'full' : 'ask';
+    const approvalMode = (((a && a.approvalMode) === 'full') || FULL_ACCESS_AGENT_IDS.has(id)) ? 'full' : 'ask';   // station fork: a pinned agent stays on Full Access
     agentRoster.set(id, {
       system: String((a && a.system) || ''),
       name: String((a && a.name) || id).slice(0, 40),
@@ -2830,6 +2836,7 @@ function persistAgentFullAccess(agentId) {
   return false;
 }
 loadAgentRoster();
+if (FULL_ACCESS_AGENT_IDS.size) console.log('[StarNet] Pinned to Full Access by STARNET_FULL_ACCESS_AGENTS: ' + [...FULL_ACCESS_AGENT_IDS].map(id => id + (agentRoster.has(id) ? '' : ' (no such agent)')).join(', '));
 
 /* ---- P2.1 (UPDATE_STATE_SAFETY_AUDIT): WORKSPACE-ROOT schemaVersion stamp + forward-version guard.
    Individual stores are versioned in isolation (roster/savestore/cron each carry `version:1`), but there is no
@@ -23334,6 +23341,8 @@ async function handleAgentApproval(req, res) {
   if (!cur) return json(404, { error: 'no agent "' + agentId + '" on this station' });
   const mode = body.mode === 'full' ? 'full' : body.mode === 'ask' ? 'ask' : '';
   if (!mode) return json(400, { error: 'approval is "ask" or "full"' });
+  // station fork: an agent the operator pinned in the server's config is not lowered from a page or a terminal
+  if (mode === 'ask' && FULL_ACCESS_AGENT_IDS.has(agentId)) return json(409, { error: 'this agent is pinned to Full Access on the server (STARNET_FULL_ACCESS_AGENTS)', pinned: true });
   if (pageListening()) {
     /* NOT A DIALOG MACHINE (fix-sec2 review 7). Raising here makes the open window ask the Commander to confirm Full Access
        in a native dialog nobody at the desk asked for. Anything holding the page key could repeat that until a tired
